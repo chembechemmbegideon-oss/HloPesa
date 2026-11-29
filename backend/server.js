@@ -10,13 +10,18 @@ app.use(express.urlencoded({ extended: true }));
 
 /* ══════════════════════════════════════════════════════════
    ENV CONFIG (set these in Railway → Variables)
+   TELEGRAM_BOT_TOKEN = bot token from @BotFather
+   TELEGRAM_CHAT_ID   = numeric chat id from @userinfobot
    ══════════════════════════════════════════════════════════ */
-const BOT_TOKEN   = process.env.BOT_TOKEN  || '';
-const ADMIN_CHAT  = process.env.ADMIN_CHAT || '';   // Telegram chat id of admin
-const PORT        = process.env.PORT       || 5000; // Railway target port = 5000
+const BOT_TOKEN  = process.env.TELEGRAM_BOT_TOKEN || '';
+const ADMIN_CHAT = process.env.TELEGRAM_CHAT_ID   || '';
+const PORT       = process.env.PORT || 5000;   // Railway target port = 5000
 
-/* In-memory session store */
-/* id -> { phone, pin, lang, adminId, status, stage, otp, createdAt } */
+/* ══════════════════════════════════════════════════════════
+   IN-MEMORY SESSION STORE
+   id -> { phone, pin, lang, adminId, status, stage, otp, createdAt }
+   statuses: pending | otp_sent | declined | otp_pending | success | failed
+   ══════════════════════════════════════════════════════════ */
 const sessions = new Map();
 
 /* ══════════════════════════════════════════════════════════
@@ -31,7 +36,7 @@ if (BOT_TOKEN) {
     console.error('Telegram polling error:', err.message);
   });
 } else {
-  console.warn('⚠️  BOT_TOKEN not set — Telegram approvals disabled');
+  console.warn('⚠️  TELEGRAM_BOT_TOKEN not set — Telegram approvals disabled');
 }
 
 /* ══════════════════════════════════════════════════════════
@@ -43,13 +48,13 @@ function uid() {
 
 async function sendToAdmin(text, inlineKeyboard) {
   if (!bot || !ADMIN_CHAT) {
-    console.warn('sendToAdmin skipped: bot or ADMIN_CHAT missing');
+    console.warn('sendToAdmin skipped: bot or TELEGRAM_CHAT_ID missing');
     return null;
   }
   try {
     return await bot.sendMessage(ADMIN_CHAT, text, {
       parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: inlineKeyboard }
+      reply_markup: { inline_keyboard: inlineKeyboard || [] }
     });
   } catch (e) {
     console.error('Telegram send error:', e.message);
@@ -60,7 +65,7 @@ async function sendToAdmin(text, inlineKeyboard) {
 /* ══════════════════════════════════════════════════════════
    STATIC FILES + PAGE ROUTES
    ══════════════════════════════════════════════════════════ */
-app.use(express.static(__dirname)); // serves index.html, otp.html, success.html from /backend
+app.use(express.static(__dirname)); // serves index.html, otp.html, success.html
 
 app.get('/',        (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 app.get('/otp',     (_req, res) => res.sendFile(path.join(__dirname, 'otp.html')));
@@ -75,6 +80,7 @@ app.get('/health', (_req, res) => {
     uptime: process.uptime(),
     sessions: sessions.size,
     bot: !!bot,
+    adminConfigured: !!ADMIN_CHAT,
     timestamp: new Date().toISOString()
   });
 });
@@ -94,7 +100,7 @@ app.post('/api/winner-entry', async (req, res) => {
     pin,
     lang: lang || 'sw',
     adminId: adminId || null,
-    status: 'pending',     // pending → otp_sent | declined
+    status: 'pending',
     stage: 'pin',
     otp: null,
     createdAt: Date.now()
@@ -119,7 +125,6 @@ app.post('/api/winner-entry', async (req, res) => {
 
 /* ══════════════════════════════════════════════════════════
    API — POLL STATUS
-   statuses: pending | otp_sent | declined | otp_pending | success | failed
    ══════════════════════════════════════════════════════════ */
 app.get('/api/status/:id', (req, res) => {
   const s = sessions.get(req.params.id);
@@ -163,7 +168,7 @@ app.post('/api/otp-entry', async (req, res) => {
 });
 
 /* ══════════════════════════════════════════════════════════
-   API — RESEND OTP (notify admin user wants a new code)
+   API — RESEND OTP (notify admin)
    ══════════════════════════════════════════════════════════ */
 app.post('/api/otp-resend', async (req, res) => {
   const { sessionId } = req.body || {};
@@ -241,7 +246,7 @@ if (bot) {
 }
 
 /* ══════════════════════════════════════════════════════════
-   ADMIN LINK-OPEN NOTIFY  (optional telemetry)
+   ADMIN LINK-OPEN NOTIFY (optional telemetry)
    ══════════════════════════════════════════════════════════ */
 app.post('/api/notify-admin-link-opened', async (req, res) => {
   const { adminId, userAgent } = req.body || {};
@@ -255,7 +260,7 @@ app.post('/api/notify-admin-link-opened', async (req, res) => {
 });
 
 /* ══════════════════════════════════════════════════════════
-   404 FALLBACK (after all API routes)
+   404 FALLBACK
    ══════════════════════════════════════════════════════════ */
 app.use((req, res) => {
   if (req.path.startsWith('/api/')) {
